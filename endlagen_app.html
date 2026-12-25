@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rollladen einrichten</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#1c2430; --mute:#667085; --line:#d9dee7; --pri:#1f6feb; --warn:#b54708; --ok:#067647; --bad:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 16px/1.45 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 640px; margin: 0 auto; padding: 16px; display:grid; gap:14px; }
+  h1 { font-size: 20px; margin: 4px 0 0; }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .conn { font-size:13px; color:var(--mute); }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--bad); margin-right:6px; }
+  .dot.on { background:var(--ok); }
+  select, input[type=text], input[type=number] { font: inherit; padding:10px; border:1px solid var(--line); border-radius:8px; width:100%; background:#fff; }
+  button { font: inherit; padding: 12px 14px; border-radius: 10px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; min-height:48px; }
+  button:hover { border-color:#98a2b3; }
+  button.pri { background:var(--pri); border-color:var(--pri); color:#fff; }
+  button.big { font-size: 20px; min-height: 72px; flex: 1 1 90px; }
+  button:disabled { opacity:.5; cursor:default; }
+  .facts { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; margin-top:10px; }
+  .fact { border:1px solid var(--line); border-radius:8px; padding:8px; }
+  .fact small { display:block; color:var(--mute); font-size:12px; }
+  .fact b.warn { color:var(--warn); } .fact b.ok { color:var(--ok); } .fact b.bad { color:var(--bad); }
+  #dialog { border-color: var(--pri); border-width:2px; }
+  #dialog .text { white-space: pre-line; margin: 0 0 12px; }
+  #dialog .items { display:grid; gap:10px; }
+  .hint { color:var(--mute); font-size:14px; }
+  .notice { border-color: var(--warn); background:#fffaeb; }
+  pre { font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; margin:0; color:#344054; max-height: 220px; overflow:auto; }
+  details summary { cursor:pointer; color:var(--mute); font-size:13px; }
+  .spin { display:inline-block; width:18px; height:18px; border:3px solid var(--line); border-top-color:var(--pri); border-radius:50%; animation: r 1s linear infinite; vertical-align:-3px; margin-right:8px; }
+  @keyframes r { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>Rollladen einrichten</h1>
+    <div class="conn"><span id="dot" class="dot"></span><span id="conn">verbinde …</span></div>
+    <div id="err" hidden style="color:var(--bad);font-size:14px;margin-top:4px"></div>
+  </div>
+
+  <section class="card">
+    <h2>Rollladen</h2>
+    <select id="dev"></select>
+    <div class="facts">
+      <div class="fact"><small>Störung</small><b id="fFail">–</b></div>
+      <div class="fact"><small>Position</small><b id="fPos">–</b></div>
+      <div class="fact"><small>Funk</small><b id="fSig">–</b></div>
+    </div>
+  </section>
+
+  <section class="card notice" id="notice" hidden>
+    <h2>Hinweis der Box</h2>
+    <p id="noticeText" style="white-space:pre-line;margin:0 0 10px"></p>
+    <div class="row" id="noticeBtns"></div>
+  </section>
+
+  <section class="card" id="dialog" hidden>
+    <h2 id="dTitle"></h2>
+    <p class="text" id="dText"></p>
+    <div class="items" id="dItems"></div>
+    <p class="hint" id="dWait" hidden><span class="spin"></span>gesendet, warte auf die Box …</p>
+    <details style="margin-top:10px"><summary>Rohdaten des Dialogs</summary><pre id="dRaw"></pre></details>
+  </section>
+
+  <section class="card" id="start">
+    <h2>Einrichtung</h2>
+    <div class="row" id="actions"></div>
+    <p class="hint" style="margin:10px 0 0">Der Assistent läuft in der Box. Bleib dabei am Rollladen und beobachte ihn.</p>
+  </section>
+
+  <section class="card">
+    <h2>Normal fahren</h2>
+    <div class="row">
+      <button class="big" data-drive="1">▲ Auf</button>
+      <button class="big" data-drive="0">■ Stopp</button>
+      <button class="big" data-drive="2">▼ Ab</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <details><summary>Protokoll</summary><pre id="log"></pre></details>
+  </section>
+</main>
+
+<script>
+const token = new URLSearchParams(location.search).get("t") || "";
+const $ = id => document.getElementById(id);
+const LABELS = {
+  BtnUp: "▲ Auf", BtnDown: "▼ Ab", BtnStop: "■ Stopp", BtnSwap: "⇄ Tauschen",
+  BtnUpBigStep: "▲▲ Auf – großer Schritt", BtnUpSmallStep: "▲ Auf – kleiner Schritt",
+  BtnDownBigStep: "▼▼ Ab – großer Schritt", BtnDownSmallStep: "▼ Ab – kleiner Schritt",
+  BtnSwitchRotation: "⇄ Drehrichtung ändern"
+};
+let state = null, shownSeq = -1, shownNotice = -1, selected = null, inputs = {};
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Token": token, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ("HTTP " + r.status));
+  return r.json();
+}
+function fail(e) { $("err").textContent = e.message; $("err").hidden = false; setTimeout(() => { $("err").hidden = true; }, 6000); }
+function el(tag, props, ...kids) {
+  const e = Object.assign(document.createElement(tag), props || {});
+  kids.forEach(k => e.append(k));
+  return e;
+}
+function imageLabel(name) {
+  const tail = String(name || "").split(".").pop();
+  return LABELS[tail] || tail || "Taste";
+}
+async function press(requestID) {
+  try { $("dWait").hidden = false; await api("/api/reply", { seq: shownSeq, requestID, values: inputs }); }
+  catch (e) { fail(e); }
+  refresh();
+}
+function renderItem(item, idx) {
+  const kind = Object.keys(item)[0], v = item[kind] || {};
+  if (kind === "text" || kind === "caption") {
+    if (!v.text) return null;
+    return el("p", { style: `margin:0;white-space:pre-line;text-align:${v.textAlign || "left"};font-weight:${kind === "caption" || v.fontWeight === "bold" ? 600 : 400}`, textContent: v.text });
+  }
+  if (kind === "button") return el("button", { className: v.kind === "OK_BUTTON" ? "pri" : "", textContent: v.text || "OK", onclick: () => press(v.requestID) });
+  if (kind === "imageButton" || kind === "iconButton") return el("button", { className: "big", textContent: v.text || imageLabel(v.image || v.icon), onclick: () => press(v.requestID) });
+  if (kind === "selectionButton") return el("button", { disabled: !!v.disabled, style: "text-align:left", onclick: () => press(v.requestID) }, el("b", { textContent: v.text || "" }), v.description ? el("div", { className: "hint", textContent: v.description }) : "");
+  if (kind === "loading") return el("p", { className: "hint", style: "margin:0" }, el("span", { className: "spin" }), "Bitte warten …");
+  if (kind === "image") return el("p", { className: "hint", style: "margin:0", textContent: "Bild: " + String(v.image || "").replace("icon.Programming.", "") });
+  if (kind === "textField") {
+    const val = v.value || {}, t = val.integerValue ? "integerValue" : val.doubleValue ? "doubleValue" : "stringValue";
+    const inp = el("input", { type: t === "stringValue" ? "text" : "number", placeholder: v.label || "", value: (val[t] || {}).content ?? "" });
+    inp.oninput = () => { inputs[idx] = t === "stringValue" ? inp.value : Number(inp.value); };
+    return inp;
+  }
+  if (kind === "listBox") {
+    const sel = el("select");
+    (v.options || []).forEach(o => sel.append(el("option", { value: JSON.stringify(o.value), textContent: o.label, selected: o.value === v.value })));
+    sel.onchange = () => { inputs[idx] = JSON.parse(sel.value); };
+    return sel;
+  }
+  if (kind === "multiSelect") {
+    const box = el("div"), chosen = new Set(v.values || []);
+    (v.options || []).forEach(o => {
+      const cb = el("input", { type: "checkbox", checked: chosen.has(o.value) });
+      cb.onchange = () => { cb.checked ? chosen.add(o.value) : chosen.delete(o.value); inputs[idx] = [...chosen]; };
+      box.append(el("label", { style: "display:block;padding:6px 0" }, cb, " " + (o.label || o.value)));
+    });
+    return box;
+  }
+  if (kind === "imageMultiButton") {
+    const box = el("div", { className: "row" });
+    (v.areas || []).forEach(a => ["shortPress", "longPress"].forEach(p => {
+      if (a[p] !== undefined && a[p] !== -1) box.append(el("button", { textContent: `${p === "shortPress" ? "kurz" : "lang"}: ${a[p]}`, onclick: () => { inputs[idx] = a[p]; press(v.requestID); } }));
+    }));
+    return box;
+  }
+  return el("pre", { textContent: "Nicht darstellbares Element:\n" + JSON.stringify(item, null, 1) });
+}
+function render() {
+  const s = state;
+  $("dot").className = "dot" + (s.connected ? " on" : "");
+  $("conn").textContent = s.connected ? "mit der Box verbunden" : ("keine Verbindung" + (s.error ? " – " + s.error : ""));
+  const dev = $("dev");
+  if (dev.options.length !== s.devices.length) {
+    dev.replaceChildren(...s.devices.map(d => el("option", { value: d.master, textContent: `${d.room} – ${d.name}` })));
+    const pick = s.devices.find(d => d.failure && d.signal) || s.devices.find(d => d.failure) || s.devices[0];
+    if (selected === null && pick) selected = pick.master;
+    dev.value = selected;
+  }
+  const d = s.devices.find(x => x.master == selected);
+  if (d) {
+    $("fFail").textContent = d.failureText || (d.failure ? "Code " + d.failure : "keine");
+    $("fFail").className = d.failure ? "warn" : "ok";
+    $("fPos").textContent = d.position == null ? "–" : d.position + " %";
+    $("fSig").textContent = d.signalText || "–";
+    $("fSig").className = d.signal === 0 ? "bad" : "";
+    const acts = $("actions");
+    if (acts.dataset.master != d.master) {
+      acts.dataset.master = d.master;
+      acts.replaceChildren(...d.actions.map(a => {
+        const b = el("button", { className: a.command.startsWith("Configure") ? "pri" : "", textContent: a.text });
+        b.onclick = async () => {
+          if (!b.dataset.armed) {            // erster Tipp: nachfragen, zweiter Tipp: starten
+            b.dataset.armed = "1"; b.textContent = `Nochmal tippen: für „${d.name}" starten`;
+            setTimeout(() => { delete b.dataset.armed; b.textContent = a.text; }, 5000);
+            return;
+          }
+          delete b.dataset.armed; b.textContent = a.text;
+          try { await api("/api/start", { master: d.master, command: a.command }); } catch (e) { fail(e); }
+          refresh();
+        };
+        return b;
+      }));
+    }
+  }
+  if (s.dialog) {
+    if (s.dialog.seq !== shownSeq) {
+      shownSeq = s.dialog.seq; inputs = {};
+      $("dTitle").textContent = s.dialog.title || "Assistent";
+      $("dText").textContent = s.dialog.text || "";
+      $("dItems").replaceChildren(...s.dialog.items.map(renderItem).filter(Boolean));
+      $("dRaw").textContent = JSON.stringify(s.dialog.raw, null, 1);
+      $("dWait").hidden = true;
+    }
+    if (!s.waiting) $("dWait").hidden = true;
+    $("dialog").hidden = false;
+  } else { $("dialog").hidden = true; shownSeq = -1; }
+  $("start").hidden = !!s.dialog;
+  if (s.notice) {
+    if (s.notice.seq !== shownNotice) {
+      shownNotice = s.notice.seq;
+      $("noticeText").textContent = s.notice.text || "";
+      const btns = s.notice.buttons.length ? s.notice.buttons : [{ id: 1, text: "OK" }];
+      $("noticeBtns").replaceChildren(...btns.map(b => el("button", { textContent: b.text || "OK", onclick: async () => { await api("/api/notice", { seq: shownNotice, id: b.id }); refresh(); } })));
+    }
+    $("notice").hidden = false;
+  } else $("notice").hidden = true;
+  $("log").textContent = s.log.slice().reverse().join("\n");
+}
+async function refresh() {
+  try { state = await api("/api/state"); render(); }
+  catch (e) { $("dot").className = "dot"; $("conn").textContent = "App nicht erreichbar – läuft endlagen_app.py noch?"; }
+}
+$("dev").onchange = e => { selected = Number(e.target.value); $("actions").dataset.master = ""; render(); };
+document.querySelectorAll("[data-drive]").forEach(b => b.onclick = async () => {
+  try { await api("/api/drive", { master: selected, value: Number(b.dataset.drive) }); } catch (e) { fail(e); }
+});
+refresh(); setInterval(refresh, 500);
+</script>
+</body>
+</html>
